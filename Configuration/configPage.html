@@ -63,6 +63,16 @@
                         <input id="DlDeleteAfter" type="number" min="0" max="720" is="emby-input" />
                     </div>
 
+                    <div class="selectContainer">
+                        <label class="selectLabel" for="DlRelay">Channel relay (M3U tuners)</label>
+                        <select is="emby-select" id="DlRelay" class="emby-select-withcolor emby-select">
+                            <option value="manifests">Playlist channels (.m3u8)</option>
+                            <option value="all">Playlist channels and addresses without an extension (proxies such as Dispatcharr)</option>
+                            <option value="off">Off</option>
+                        </select>
+                        <div class="fieldDescription">Turns each HLS channel into one steady stream before Jellyfin reads it, the way Channels DVR does: best quality only, and no stalls or freezes at ad breaks (Pluto, Plex, TV Everywhere channels such as AMC). Channel ids, guide and recordings are unchanged. Takes effect the next time a channel is tuned.</div>
+                    </div>
+
                     <div>
                         <button is="emby-button" type="submit" class="raised button-submit block emby-button">
                             <span>Save</span>
@@ -141,6 +151,7 @@
                 Dashboard.showLoadingMsg();
                 ApiClient.getPluginConfiguration(pluginUniqueId).then(function (config) {
                     page.querySelector("#DlMode").value = config.Mode || "from-tune-in";
+                    page.querySelector("#DlRelay").value = config.RelayMode || "manifests";
                     page.querySelector("#DlKeepBuffering").value = config.KeepBufferingMinutes == null ? 10 : config.KeepBufferingMinutes;
                     page.querySelector("#DlTunerInputs").value = config.TunerInputs == null ? 0 : config.TunerInputs;
                     page.querySelector("#DlStartAfter").value = config.StartAfterSeconds == null ? 30 : config.StartAfterSeconds;
@@ -162,6 +173,7 @@
                 Dashboard.showLoadingMsg();
                 ApiClient.getPluginConfiguration(pluginUniqueId).then(function (config) {
                     config.Mode = page.querySelector("#DlMode").value;
+                    config.RelayMode = page.querySelector("#DlRelay").value;
                     var keep = parseInt(page.querySelector("#DlKeepBuffering").value, 10);
                     var del = parseInt(page.querySelector("#DlDeleteAfter").value, 10);
                     config.KeepBufferingMinutes = isNaN(keep) ? 10 : keep;

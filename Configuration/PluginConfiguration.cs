@@ -8,6 +8,10 @@ public class PluginConfiguration : BasePluginConfiguration
     public const string ModeOnDemand = "on-demand";
     public const string ModeFromTuneIn = "from-tune-in";
 
+    public const string RelayManifests = "manifests";
+    public const string RelayAll = "all";
+    public const string RelayOff = "off";
+
     /// <summary>
     /// "from-tune-in": buffer every channel someone watches, from the moment they tune in.
     /// "on-demand": only when a viewer asks for it (Start buffer). "off": never.
@@ -53,4 +57,12 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>The combined picture's bit rate (Mb/s).</summary>
     public int MultiviewBitrateMbps { get; set; } = 10;
+
+    /// <summary>
+    /// Channel relay for M3U tuners: HLS channels are turned into one steady MPEG-TS stream (best
+    /// quality level, fixed layout, no clock jumps at ads) before Jellyfin's ffmpeg reads them.
+    /// "manifests": channels whose address is a playlist (.m3u8/.m3u). "all": also addresses without an
+    /// extension (proxies), passed through untouched when they aren't a playlist. "off": never.
+    /// </summary>
+    public string RelayMode { get; set; } = RelayManifests;
 }
