@@ -94,6 +94,13 @@ public sealed class RelayM3UTunerHost : M3UTunerHost
         if (RelayRegistry.Applies(info, channel.Path))
         {
             source.Path = _registry.Register(source.Id, channel.Path, channel.Name ?? channel.Number ?? source.Id);
+
+            // Jellyfin caches what it probed per media source, and a channel probed as a playlist keeps
+            // "hls" as its container: ffmpeg would then read the relay's TS as HLS and fail. A relayed
+            // source gets its own id, so its probe is its own; the channel id doesn't depend on it.
+            source.Id = new Guid(System.Security.Cryptography.MD5.HashData(
+                System.Text.Encoding.Unicode.GetBytes("jellydvr-relay:" + channel.Path))).ToString("N");
+            source.SupportsDirectPlay = false;
         }
 
         return source;
