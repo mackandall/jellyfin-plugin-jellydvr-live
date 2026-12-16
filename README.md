@@ -35,6 +35,22 @@ Guide Cleaner.
 
 The buffer list lives at `<data>/jellydvr-live/buffers.json` so the other JellyDVR plugins can read it.
 
+## Channel relay (M3U tuners)
+
+FAST and TV Everywhere channels (Pluto, Plex, AMC and others from FastChannels, Dispatcharr or similar) are
+HLS playlists whose ad breaks change the clock, the stream layout or the quality level. Jellyfin's ffmpeg then
+stalls, freezes or loses the picture. Like Channels DVR's server, the plugin reads these channels itself and
+hands Jellyfin one steady MPEG-TS stream:
+
+- the best quality level only;
+- TS channels: a fixed stream layout, and clock jumps at ads smoothed over;
+- fMP4 channels, including those with sound in a playlist of its own: read without ffmpeg, picture and sound
+  kept together across ad clips (ffmpeg is the fallback for encrypted fMP4).
+
+Jellyfin's M3U tuner is swapped at startup for one that points those channels at
+`/JellyDvrLive/Relay/<id>/stream.ts`. Channel ids, the guide, timers and recordings don't change, and Jellyfin
+still shares one stream between viewers and recordings. Other tuners (HDHomeRun and so on) are untouched.
+
 ## Settings (Dashboard → Plugins → JellyDVR Live)
 
 - **Buffering** — *From tune-in* (default), *On demand* (only when a viewer asks), or *Off*.
@@ -45,6 +61,9 @@ The buffer list lives at `<data>/jellydvr-live/buffers.json` so the other JellyD
   scheduled recording is about to start), buffers on channels nobody is watching stop at once, least recently
   watched first, so the next channel or recording can open.
 - **Delete unkept buffers** — hours after they were last watched (default 4).
+- **Channel relay (M3U tuners)** — *Playlist channels* (default: channel addresses ending in .m3u8 or .m3u),
+  *Playlist channels and addresses without an extension* (proxies such as Dispatcharr; anything that turns out
+  not to be a playlist is passed through untouched), or *Off*. Takes effect the next time a channel is tuned.
 
 ## API (for the web and TV client add-ons)
 
