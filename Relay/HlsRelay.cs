@@ -126,7 +126,7 @@ public sealed partial class HlsRelay
 
             using var reader = new StreamReader(body, Encoding.UTF8);
             var text = "#EXTM3U" + await reader.ReadToEndAsync(ct).ConfigureAwait(false);
-            await RelayPlaylistAsync(text, final, name, output, startResponse, ct).ConfigureAwait(false);
+            await RelayPlaylistAsync(text, final, url, name, output, startResponse, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -135,7 +135,7 @@ public sealed partial class HlsRelay
         }
     }
 
-    private async Task RelayPlaylistAsync(string text, Uri final, string name, Stream output, Func<Task> startResponse, CancellationToken ct)
+    private async Task RelayPlaylistAsync(string text, Uri final, string channelUrl, string name, Stream output, Func<Task> startResponse, CancellationToken ct)
     {
         var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         Uri variant = final;
@@ -207,7 +207,7 @@ public sealed partial class HlsRelay
                 return;
             }
 
-            await SegmentsAsync(variant, name, output, startResponse, ct).ConfigureAwait(false);
+            await SegmentsAsync(variant, name, output, startResponse, c => ResolveVariantAsync(channelUrl, c), ct).ConfigureAwait(false);
             return;
         }
 
@@ -279,7 +279,55 @@ public sealed partial class HlsRelay
         return (seq, target, ended, segs);
     }
 
-    private async Task SegmentsAsync(Uri variant, string name, Stream output, Func<Task> startResponse, CancellationToken ct)
+    /// <summary>
+    /// Opens the channel's own address again and returns the playlist to follow (the best quality
+    /// level of a master playlist), or null if that fails. A new request gets a new session from
+    /// services such as Uplynk, whose session playlist can stop advancing in an ad break.
+    /// </summary>
+    private async Task<Uri?> ResolveVariantAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            var (text, final) = await GetTextAsync(url, ct).ConfigureAwait(false);
+            if (!text.StartsWith("#EXTM3U", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            var lines = text.Split('\n').Select(l => l.Trim()).ToList();
+            string? best = null;
+            long bestBandwidth = -1;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (!lines[i].StartsWith("#EXT-X-STREAM-INF", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var m = BandwidthRx().Match(lines[i]);
+                var bw = m.Success ? long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+                var uri = lines.Skip(i + 1).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#'));
+                if (uri is not null && bw > bestBandwidth)
+                {
+                    bestBandwidth = bw;
+                    best = uri;
+                }
+            }
+
+            return best is null ? final : new Uri(final, best);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning("Relay: reopening {Url} failed: {Error}", new Uri(url).GetLeftPart(UriPartial.Path), e.Message);
+            return null;
+        }
+    }
+
+    private async Task SegmentsAsync(Uri variant, string name, Stream output, Func<Task> startResponse, Func<CancellationToken, Task<Uri?>>? reopen, CancellationToken ct)
     {
         _logger.LogInformation("Relay {Name}: following {Variant} (TS segments)", name, variant.GetLeftPart(UriPartial.Path));
         var remux = new TsRemuxer();
@@ -297,6 +345,11 @@ public sealed partial class HlsRelay
         var started = false;
         var jumpsLogged = 0;
         var playlistUrl = variant.AbsoluteUri;
+        var reopens = 0;
+        var repeatsSkipped = 0;
+        var loopLogged = false;
+        string? lastText = null;
+        var unchanged = Stopwatch.StartNew();
 
         while (!ct.IsCancellationRequested)
         {
@@ -323,6 +376,12 @@ public sealed partial class HlsRelay
                 continue;
             }
 
+            if (text != lastText)
+            {
+                lastText = text;
+                unchanged.Restart();
+            }
+
             var (first, target, ended, segs) = Parse(text, variant);
             if (nextSeq is null)
             {
@@ -338,11 +397,42 @@ public sealed partial class HlsRelay
             {
                 nextSeq = segs[0].Seq; // the sequence went back: carry on after what was sent (by name)
             }
-            else if (progress.Elapsed > TimeSpan.FromSeconds(Math.Max(30, 4 * target)))
+            else if (progress.Elapsed > TimeSpan.FromSeconds(Math.Max(20, 3 * target)))
             {
-                _logger.LogWarning("Relay {Name}: playlist stalled", name);
-                return;
+                _logger.LogWarning(
+                    "Relay {Name}: playlist stalled at segment {Seq} ({Count} listed from {First}, {Repeats} skipped as already sent, playlist unchanged for {Unchanged:F0} s)",
+                    name, nextSeq, segs.Count, first, repeatsSkipped, unchanged.Elapsed.TotalSeconds);
+                if (reopen is null || reopens >= 3)
+                {
+                    return;
+                }
+
+                reopens++;
+                var fresh = await reopen(ct).ConfigureAwait(false);
+                if (fresh is null)
+                {
+                    return;
+                }
+
+                _logger.LogInformation("Relay {Name}: reopened the channel ({Count} of 3)", name, reopens);
+                variant = fresh;
+                playlistUrl = fresh.AbsoluteUri;
+                nextSeq = null;
+                lastText = null;
+                sent.Clear();
+                sentSet.Clear(); // a new session numbers and names its segments afresh
+                progress.Restart();
+                continue;
             }
+
+            // A segment listed more than once in one playlist is a looping slate or ad, not a repeat
+            // of something already sent: it is sent again at each of its places.
+            var looping = segs
+                .Select(sg => { var su = new Uri(sg.Url); return byPath ? su.AbsolutePath : su.PathAndQuery; })
+                .GroupBy(x => x)
+                .Where(g => g.Count() > 1)
+                .Select(g => g.Key)
+                .ToHashSet();
 
             var gotAny = false;
             foreach (var seg in segs)
@@ -357,11 +447,24 @@ public sealed partial class HlsRelay
                 nextSeq = seg.Seq + 1;
                 if (sentSet.Contains(id))
                 {
-                    continue;
+                    if (!looping.Contains(id))
+                    {
+                        repeatsSkipped++;
+                        continue;
+                    }
+
+                    if (!loopLogged)
+                    {
+                        loopLogged = true;
+                        _logger.LogInformation("Relay {Name}: the playlist repeats segments (a looping slate or ad); sending each repeat", name);
+                    }
                 }
 
-                sent.Enqueue(id);
-                sentSet.Add(id);
+                if (sentSet.Add(id))
+                {
+                    sent.Enqueue(id);
+                }
+
                 if (sent.Count > 64)
                 {
                     sentSet.Remove(sent.Dequeue());
@@ -391,6 +494,8 @@ public sealed partial class HlsRelay
                 }
 
                 progress.Restart();
+                reopens = 0;
+                repeatsSkipped = 0;
                 gotAny = true;
                 if (data is null)
                 {
