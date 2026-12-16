@@ -6,8 +6,8 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <RootNamespace>Jellyfin.Plugin.DvrLive</RootNamespace>
-    <AssemblyVersion>1.2.0.0</AssemblyVersion>
-    <FileVersion>1.2.0.0</FileVersion>
+    <AssemblyVersion>1.2.0.1</AssemblyVersion>
+    <FileVersion>1.2.0.1</FileVersion>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
@@ -19,12 +19,13 @@
     <PackageReference Include="Jellyfin.Model" Version="12.0.0" />
   </ItemGroup>
 
-  <!-- The M3U tuner the channel relay builds on; the server provides it at run time. -->
+  <!-- The M3U tuner the channel relay builds on. Compiled against a version-0.0.0.0 stand-in
+       (ref/Jellyfin.LiveTv) so the plugin loads whatever version the server's own copy has; the
+       server provides the real library at run time, so the stand-in is never shipped. -->
   <ItemGroup>
-    <Reference Include="Jellyfin.LiveTv">
-      <HintPath>/usr/lib/jellyfin/bin/Jellyfin.LiveTv.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
+    <ProjectReference Include="ref/Jellyfin.LiveTv/Jellyfin.LiveTv.csproj" Private="false" />
+    <Compile Remove="ref/**" />
+    <None Remove="ref/**" />
   </ItemGroup>
 
   <!-- Build-time resolution of Microsoft.AspNetCore.Mvc for Web/LiveController.cs; the

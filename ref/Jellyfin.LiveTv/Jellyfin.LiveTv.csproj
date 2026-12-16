@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Build-time stand-in for the server's Jellyfin.LiveTv.dll, holding only what the channel relay
+       uses. Official Jellyfin builds stamp that library with a build-specific version (24.4.0.0 on
+       12.3), and a plugin compiled against one build's copy fails to load on any server whose copy
+       has a lower number ("references an incompatible version"). This stand-in is version 0.0.0.0, so
+       the plugin accepts whatever version the server has. It is never shipped: the server provides
+       the real library at run time. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Jellyfin.LiveTv</AssemblyName>
+    <AssemblyVersion>0.0.0.0</AssemblyVersion>
+    <FileVersion>0.0.0.0</FileVersion>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <NoWarn>CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Jellyfin.Controller" Version="12.0.0" />
+    <PackageReference Include="Jellyfin.Model" Version="12.0.0" />
+  </ItemGroup>
+
+</Project>
