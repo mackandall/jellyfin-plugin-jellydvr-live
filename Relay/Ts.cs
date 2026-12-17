@@ -194,6 +194,8 @@ internal sealed class TsRemuxer
         _pmtSection = WithCrc(section);
     }
 
+    private (int Type, byte[] Es)? _audio;
+
     /// <summary>One segment in, the same segment in the fixed layout out.</summary>
     public byte[] Segment(byte[] data)
     {
@@ -284,6 +286,13 @@ internal sealed class TsRemuxer
                 {
                     pidMap[a.Pid] = AudioPid;
                     streams.Add((AudioPid, a.Type, a.Es));
+                    _audio = (a.Type, a.Es);
+                }
+                else if (video is not null && _audio is { } last)
+                {
+                    // A clip with no sound (Pluto's promos): keep announcing the sound track, empty
+                    // for a while, rather than change the layout under the player and back again.
+                    streams.Add((AudioPid, last.Type, last.Es));
                 }
 
                 if (streams.Count > 0)
@@ -412,7 +421,10 @@ internal sealed class TsSmoother
             {
                 if (st.Piece < _offsets.Count - 1)
                 {
-                    st.Piece++; // another stream already started this piece
+                    // Another stream already started the newest piece: join it. Not simply the next
+                    // one, as a stream can miss whole pieces (Pluto's promo clips have no sound, so
+                    // the sound skips the clip's piece and comes back in the one after it).
+                    st.Piece = _offsets.Count - 1;
                 }
                 else
                 {

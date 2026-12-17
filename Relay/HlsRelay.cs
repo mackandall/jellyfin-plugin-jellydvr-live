@@ -169,11 +169,24 @@ public sealed partial class HlsRelay
             var group = Attributes(lines[bestIndex]).GetValueOrDefault("AUDIO");
             if (group is not null)
             {
-                var renditions = lines
+                var inGroup = lines
                     .Where(l => l.StartsWith("#EXT-X-MEDIA:", StringComparison.Ordinal))
                     .Select(l => (Line: l, A: Attributes(l)))
-                    .Where(r => r.A.GetValueOrDefault("TYPE") == "AUDIO" && r.A.GetValueOrDefault("GROUP-ID") == group && r.A.ContainsKey("URI"))
+                    .Where(r => r.A.GetValueOrDefault("TYPE") == "AUDIO" && r.A.GetValueOrDefault("GROUP-ID") == group)
                     .ToList();
+                var renditions = inGroup.Where(r => r.A.ContainsKey("URI")).ToList();
+
+                // A rendition without an address is the sound inside the picture's own segments. When
+                // that is the default (Pluto: "Original" in the picture, an audio-description track
+                // apart), keep it: the separate one is the narrated track, and reading two playlists
+                // lets them drift apart (The Andy Griffith Show: sound 74 s ahead after 15 min).
+                var muxedDefault = inGroup.Any(r => !r.A.ContainsKey("URI")
+                    && (r.A.GetValueOrDefault("DEFAULT") == "YES" || !inGroup.Any(o => o.A.GetValueOrDefault("DEFAULT") == "YES")));
+                if (muxedDefault)
+                {
+                    renditions.Clear();
+                }
+
                 if (renditions.Count > 0)
                 {
                     var pick = renditions.FirstOrDefault(r => r.A.GetValueOrDefault("DEFAULT") == "YES");
@@ -336,6 +349,7 @@ public sealed partial class HlsRelay
         var keys = new Dictionary<string, byte[]>();
         var sent = new Queue<string>();
         var sentSet = new HashSet<string>();
+        var resync = false;
         // Pluto names each segment by its path; Plex lists all of its under one path and tells them
         // apart by the query.
         var byPath = variant.AbsoluteUri.Contains("pluto", StringComparison.OrdinalIgnoreCase);
@@ -396,6 +410,7 @@ public sealed partial class HlsRelay
             else if (segs.Count > 0 && segs[^1].Seq + 1 < nextSeq)
             {
                 nextSeq = segs[0].Seq; // the sequence went back: carry on after what was sent (by name)
+                resync = true;
             }
             else if (progress.Elapsed > TimeSpan.FromSeconds(Math.Max(20, 3 * target)))
             {
@@ -445,7 +460,10 @@ public sealed partial class HlsRelay
                 var u = new Uri(seg.Url);
                 var id = byPath ? u.AbsolutePath : u.PathAndQuery;
                 nextSeq = seg.Seq + 1;
-                if (sentSet.Contains(id))
+                // Names tell what was already sent only after the numbering went back. Otherwise the
+                // number decides: Pluto plays the same bumper again a minute later, under the same
+                // name, and skipping it left the playlist "stalled" and cost a reopen and ~20 s.
+                if (resync && sentSet.Contains(id))
                 {
                     if (!looping.Contains(id))
                     {
@@ -496,6 +514,7 @@ public sealed partial class HlsRelay
                 progress.Restart();
                 reopens = 0;
                 repeatsSkipped = 0;
+                resync = false;
                 gotAny = true;
                 if (data is null)
                 {
